@@ -1,13 +1,13 @@
 import * as G from "./link.js";
-import { state, loadAll, onChange, uid, todayYmd, addDays, mondayOf, parseYmd, ymd, MONTHS, DOW_LONG, CATEGORIES, fmtTime, niceDate } from "./js/store.js";
-import { h, icon, clear, modal, confirmBox, toast } from "./js/ui.js";
+import { state, loadAll, onChange, uid, todayYmd, addDays, mondayOf, parseYmd, ymd, MONTHS, DOW, DOW_LONG, CATEGORIES, fmtTime, niceDate, weekday, toMin, fromMin, SLOT, DAY_START_MIN, DAY_END_MIN } from "./js/store.js";
+import { h, icon, clear, modal, select, confirmBox, toast } from "./js/ui.js";
 import { applyTheme, catVars } from "./js/themes.js";
 import { holidaysOn, HOLIDAY_GROUPS } from "./js/holidays.js";
 import { birthdaysOn } from "./js/birthdays.js";
 import { topicOf, timeIn, boldParts } from "./js/topics.js";
 import { spansOn } from "./js/spans.js";
-import { activitiesOn } from "./js/calendar.js";
-import { todosOn, loadTasks, isWork, isImportant } from "./js/tasks.js";
+import { activitiesOn, timeOptions } from "./js/calendar.js";
+import { todosOn, loadTasks, isWork, isImportant, repeatRoot } from "./js/tasks.js";
 import { workoutForDate, renderWorkouts, setWorkoutNavigator, openWorkoutLog, logDraft, markDone, pausedOn, plannedOn, pauseText } from "./js/workouts.js";
 import { lockedInOn, goalsFor, status as goalStatus, dayResult, OUTCOME_NAME, resetLockedIn } from "./js/lockedin.js";
 import { applyOp } from "./js/phoneops.js";
@@ -165,8 +165,8 @@ const sec = (t, x) => h("h2.p-sec", {}, t, x ? h("span", {}, x) : null);
 function itinerary() {
   const now = date === todayYmd() ? new Date().getHours() * 60 + new Date().getMinutes() : -1;
   const list = [
-    ...activitiesOn(date).map(({ a, s, e }) => ({ min: s, end: e, row: h("div.p-ev", { style: catVars(typeOf(a)) },
-      h("span.p-time", {}, fmtTime(s), h("small", {}, fmtTime(e))), h("span.p-what", {}, a.title, h("small", {}, [CATEGORIES[typeOf(a)].label, a.notes].filter(Boolean).join(" · ")))) })),
+    ...activitiesOn(date).map(({ a, s, e }) => ({ min: s, end: e, row: h("button.p-ev", { style: catVars(typeOf(a)), onclick: () => actSheet(a) },
+      h("span.p-time", {}, fmtTime(s), h("small", {}, fmtTime(e))), h("span.p-what", {}, a.title, a.repeat ? h("span.p-rep", { title: "Repeats" }, icon("repeat")) : null, h("small", {}, [CATEGORIES[typeOf(a)].label, a.notes].filter(Boolean).join(" · ")))) })),
     ...eventsOf(date).map(ev => { const t = timeIn(ev.text), topic = topicOf(ev);
       return { min: t ? t.min : 9999, end: t ? t.min + 60 : 9999, row: h("button.p-ev.c-" + topic.color, { onclick: () => editSheet("event", ev) },
         h("span.p-time", {}, t ? t.label : icon(topic.icon)), h("span.p-what", {}, boldParts(t ? t.rest : ev.text).map(p => p.bold ? h("strong", {}, p.text) : p.text))) }; }),
@@ -185,7 +185,7 @@ function dayPage(el) {
   el.append(sec("To-dos", todos.length ? (left ? `${left} left` : "All done") : ""));
   for (const t of [...todos].sort((a, b) => !!a.done - !!b.done || isImportant(b) - isImportant(a)))
     el.append(h("div.p-row" + (t.done ? ".done" : "") + (isWork(t) ? ".work" : ""), check(t.done, t.text, () => record("todo.done", { todo: t.id, date, on: !t.done })),
-      h("button.p-text", { onclick: () => editSheet("todo", t) }, isImportant(t) ? h("b.p-imp", {}, "! ") : null, t.text)));
+      h("button.p-text", { onclick: () => editSheet("todo", t) }, isImportant(t) ? h("b.p-imp", {}, "! ") : null, t.text, repeatRoot(t).rep ? h("span.p-rep", { title: "Repeats" }, icon("repeat")) : null)));
   if (!todos.length) el.append(h("p.p-none", {}, "No to-dos."));
 
   const w = workoutForDate(date), off = !w && plannedOn(date) && pausedOn(date);
@@ -318,32 +318,98 @@ function seg(opts, fn) {
   for (const [v, l] of opts) box.append(h("button", { type: "button", role: "radio", "data-v": v, onclick: () => { box.set(v); fn(v); } }, l));
   return box;
 }
+const nth = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+const repNames = d => [["", "Doesn't repeat"], ["day", "Every day"], ["weekdays", "Every weekday"], ["week", "Every " + DOW_LONG[weekday(d)]], ["month", `Every month on the ${nth(parseYmd(d).getDate())}`]];
+const field = (label, ...el) => h("label.field", {}, h("span.field-label", {}, label), ...el);
+const options = (sel, list, v) => sel.replaceChildren(...list.map(([k, l]) => h("option", { value: k, selected: k === v }, l)));
+const TOPIC_KIND = { work: "work", school: "meeting", health: "appointment", gaming: "gaming", social: "social", fun: "social", family: "social" };
+function actForm(v) {
+  const cat = select(Object.entries(CATEGORIES).map(([k, c]) => [k, c.label]), v.category || "other", { "aria-label": "Type" });
+  const start = select([["", "Pick a time"], ...timeOptions(DAY_START_MIN, DAY_END_MIN - SLOT)], v.start || "", { "aria-label": "Starts" });
+  const end = select([["", "Pick a time"], ...timeOptions(DAY_START_MIN + SLOT, DAY_END_MIN)], v.end || "", { "aria-label": "Ends" });
+  const days = new Set(v.days || []), until = h("input", { type: "date", value: v.until || "", "aria-label": "Until" });
+  const picks = h("div.p-days", [1, 2, 3, 4, 5, 6, 0].map(d => h("button" + (days.has(d) ? ".on" : ""), { type: "button", "data-d": d, "aria-label": DOW_LONG[d], "aria-pressed": String(days.has(d)),
+    onclick: e => { days.has(d) ? days.delete(d) : days.add(d); e.currentTarget.classList.toggle("on", days.has(d)); e.currentTarget.setAttribute("aria-pressed", String(days.has(d))); } }, DOW[d].slice(0, 2))));
+  const daysBox = h("div.field", {}, h("span.field-label", {}, "On these days"), picks), untilBox = field("Until (leave empty to keep going)", until);
+  start.addEventListener("change", () => { if (start.value && (!end.value || end.value <= start.value)) end.value = fromMin(Math.min(toMin(start.value) + 60, DAY_END_MIN)); });
+  return { cat, start, end, days, el: h("div.p-act", {}, h("div.row2", {}, field("Starts", start), field("Ends", end)), field("Type", cat), daysBox, untilBox),
+    how: k => { daysBox.style.display = k === "week" ? "" : "none"; untilBox.style.display = k ? "" : "none"; },
+    wrong: (k, from) => !start.value || !end.value ? "Pick when it starts and ends." : end.value <= start.value ? "It has to end after it starts." : k === "week" && !days.size ? "Pick at least one day." : k && until.value && until.value < from ? "The last day is before the first one." : "",
+    read: (title, k) => ({ title, category: cat.value, start: start.value, end: end.value, repeat: k === "week" ? { days: [...days].sort(), until: until.value || null } : k === "month" ? { every: "month", until: until.value || null } : null }) };
+}
+const EV_REPS = d => [["", "Doesn't repeat"], ["week", "Every week"], ["month", `Every month on the ${nth(parseYmd(d).getDate())}`]];
+
 function addSheet() {
   let kind = "todo", chosen = false; // (an event if there's a time in it, until you choose)
   const inp = h("input", { placeholder: "Dinner 7pm, or Buy milk", enterkeyhint: "done", maxlength: "200", "aria-label": "What to add" });
   const when = h("input", { type: "date", value: date, "aria-label": "Day" }), hint = h("p.p-hint", { "aria-live": "polite" });
+  const rep = h("select", { "aria-label": "Repeats" }), act = actForm({ days: [weekday(date)] }); let timed = false, typed = false, dayed = false;
   const kinds = seg([["event", "Event"], ["todo", "To-do"]], v => { kind = v; chosen = true; say(); });
+  const day_ = () => when.value || date;
   const say = () => {
-    const t = timeIn(inp.value); if (!chosen) { kind = t ? "event" : "todo"; kinds.set(kind); }
-    hint.textContent = !inp.value.trim() ? "" : kind === "todo" ? "Goes on your to-do list." : t ? `${t.label}: ${t.rest}` : "No time yet. Add one, like 7pm, to put it in order.";
+    const text = inp.value.trim(), t = timeIn(text); if (!chosen) { kind = t ? "event" : "todo"; kinds.set(kind); }
+    const list = kind === "todo" ? repNames(day_()) : EV_REPS(day_()), was = rep.value; options(rep, list, list.some(x => x[0] === was) ? was : was ? "week" : "");
+    const full = kind === "event" && !!rep.value; act.el.style.display = full ? "" : "none"; act.how(rep.value);
+    if (full && !timed && t) { // (the times typed: "9am-5pm", or an hour from "7pm")
+      const e = timeIn((t.label.split("–")[1] || "").trim()), near = m => Math.round(m / SLOT) * SLOT, a = near(t.min), b = e && e.min > t.min ? near(e.min) : a + 60;
+      if (a >= DAY_START_MIN && a < DAY_END_MIN) { act.start.value = fromMin(a); act.end.value = fromMin(Math.min(b, DAY_END_MIN)); }
+    }
+    if (full && !typed) act.cat.value = TOPIC_KIND[topicOf({ text }).id] || "other";
+    hint.textContent = !text ? "" : kind === "todo" ? (rep.value ? "Each day it falls on gets its own box to tick." : "Goes on your to-do list.") : full ? (t && t.rest !== text ? `Called "${t.rest}".` : "") : t ? `${t.label}: ${t.rest}` : "No time yet. Add one, like 7pm, to put it in order.";
   };
-  kinds.set(kind); inp.addEventListener("input", say);
-  modal({ title: "Add", body: h("div.form", {}, inp, kinds, when, hint), buttons: [{ label: "Cancel" }, { label: "Add", primary: true, onClick: () => {
-    const text = inp.value.trim(), d = when.value || date; if (!text) { hint.textContent = "Type something to add first."; inp.focus(); return false; }
+  act.start.addEventListener("change", () => { timed = true; }); act.end.addEventListener("change", () => { timed = true; }); act.cat.addEventListener("change", () => { typed = true; });
+  act.el.querySelector(".p-days").addEventListener("click", () => { dayed = true; });
+  when.addEventListener("change", () => { const touched = dayed; if (!dayed) for (const b of act.el.querySelectorAll(".p-days button")) if (b.classList.contains("on") !== (+b.dataset.d === weekday(day_()))) b.click(); if (!touched) dayed = false; say(); });
+  rep.addEventListener("change", say); kinds.set(kind); inp.addEventListener("input", say); say();
+  modal({ title: "Add", body: h("div.form", {}, inp, kinds, when, field("Repeats", rep), act.el, hint), buttons: [{ label: "Cancel" }, { label: "Add", primary: true, onClick: () => {
+    const text = inp.value.trim(), k = rep.value; let d = day_(); if (!text) { hint.textContent = "Type something to add first."; inp.focus(); return false; }
+    const full = kind === "event" && k, bad = full ? act.wrong(k, d) : ""; if (bad) { hint.textContent = bad; return false; }
+    const on = full && k === "week" ? act.days : kind === "todo" && k === "weekdays" ? new Set([1, 2, 3, 4, 5]) : null; while (on && !on.has(weekday(d))) d = addDays(d, 1);
     if (view === "day") date = d; else toast(`Added to ${niceDate(d)}`, "ok");
-    if (kind === "event") record("event.add", { date: d, ev: uid(), text }); else record("todo.add", { date: d, todo: uid(), text });
+    if (full) { const t = timeIn(text); record("act.add", { date: d, actId: uid(), act: act.read(t ? t.rest : text, k) }); }
+    else if (kind === "event") record("event.add", { date: d, ev: uid(), text }); else record("todo.add", { date: d, todo: uid(), text, ...(k ? { rep: k } : {}) });
   } }] });
 }
+const askWhich = (title, words, one, all, danger) => new Promise(res => modal({ title, body: h("p", {}, words), onClose: () => res(null), buttons: [
+  { label: "Cancel" }, { label: all, danger, onClick: () => res("all") }, { label: one, primary: true, onClick: () => res("one") }] }));
+
 function editSheet(kind, x) {
   const from = date, was = x.text, inp = h("textarea", { rows: 2, maxlength: "200", "aria-label": "Words" }), when = h("input", { type: "date", value: from }); inp.value = was;
   const quick = h("div.p-quick", [["Tomorrow", addDays(todayYmd(), 1)], ["A week later", addDays(from, 7)]].filter(q => q[1] !== from).map(([l, d]) => h("button.small", { type: "button", onclick: () => { when.value = d; } }, l)));
   const ref = kind === "event" ? { date: from, ev: x.id || null, was } : { date: from, todo: x.id };
-  modal({ title: kind === "event" ? "Event" : "To-do", body: h("div.form", {}, inp, h("label.field", {}, h("span.field-label", {}, "Day"), when), quick), buttons: [
-    { label: "Delete", danger: true, left: true, onClick: () => { record(kind + ".del", ref); } }, { label: "Cancel" },
+  const root = kind === "todo" ? repeatRoot(x) : null, repWas = root && root.rep ? root.rep.every : "", rep = root && h("select", { "aria-label": "Repeats" }); if (rep) options(rep, repNames(root.date), repWas);
+  modal({ title: kind === "event" ? "Event" : "To-do", body: h("div.form", {}, inp, field("Day", when), quick, rep ? field("Repeats", rep) : null), buttons: [
+    { label: "Delete", danger: true, left: true, onClick: async () => {
+      if (repWas && root === x) { if (!(await confirmBox("This to-do repeats", "This is the first one, so deleting it also ends the repeats after it."))) return false; record("todo.rep", { ...ref, every: "" }); }
+      else if (repWas) { const c = await askWhich("This to-do repeats", "Delete just this day's, or this one and all the later ones?", "Just this day", "All later ones too", true); if (!c) return false; if (c === "all") record("todo.rep", { ...ref, every: "" }); }
+      record(kind + ".del", ref);
+    } }, { label: "Cancel" },
     { label: "Save", primary: true, onClick: () => {
       const text = inp.value.trim().replace(/\s*\n\s*/g, " "), to = when.value || from; if (!text) { inp.focus(); return false; }
+      if (rep && rep.value !== repWas) record("todo.rep", { ...ref, every: rep.value });
       if (text === was && to === from) return;
       record(kind + ".edit", { ...ref, text, to }); if (to !== from) toast(`Moved to ${niceDate(to)}`, "ok");
+    } }] });
+}
+function actSheet(a) {
+  const from = date, r = a.repeat, kWas = r ? (r.every === "month" ? "month" : "week") : "", ref = { actId: a.id, date: from };
+  const inp = h("input", { value: a.title, maxlength: "200", "aria-label": "Title" }), when = h("input", { type: "date", value: from, "aria-label": "Day" }), hint = h("p.p-hint", { role: "alert" });
+  const act = actForm({ category: typeOf(a), start: a.start, end: a.end, days: r && r.days ? r.days : [weekday(from)], until: r && r.until }), rep = h("select", { "aria-label": "Repeats" }); options(rep, EV_REPS(r ? a.date : from), kWas);
+  rep.addEventListener("change", () => act.how(rep.value)); act.how(kWas);
+  modal({ title: "Event", body: h("div.form", {}, inp, r ? null : field("Day", when), field("Repeats", rep), act.el, hint), buttons: [
+    { label: "Delete", danger: true, left: true, onClick: async () => {
+      if (r) { const c = await askWhich("This event repeats", "Delete just this day's, or every one, past ones too?", "Just this day", "Every one", true); if (!c) return false; record("act.del", { ...ref, one: c === "one" }); }
+      else record("act.del", ref);
+    } }, { label: "Cancel" },
+    { label: "Save", primary: true, onClick: async () => {
+      const title = inp.value.trim(), to = when.value || from, bad = !title ? "Give it a name." : act.wrong(rep.value, r ? a.date : to); if (bad) { hint.textContent = bad; return false; }
+      const f = act.read(title, rep.value), sameRep = JSON.stringify(f.repeat) === JSON.stringify(kWas === "week" ? { days: [...(r.days || [])].sort(), until: r.until || null } : kWas ? { every: "month", until: r.until || null } : null);
+      if (r && sameRep) {
+        if (title === a.title && f.category === a.category && f.start === a.start && f.end === a.end) return;
+        const c = await askWhich("This event repeats", "Change just this day's, or every one?", "Just this day", "Every one"); if (!c) return false;
+        record("act.edit", { ...ref, act: f, ...(c === "one" ? { copyId: uid() } : {}) }); return;
+      }
+      record("act.edit", { ...ref, act: f, ...(r ? {} : { to }) }); if (!r && to !== from) toast(`Moved to ${niceDate(to)}`, "ok");
     } }] });
 }
 

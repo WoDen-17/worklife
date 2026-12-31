@@ -1,5 +1,6 @@
-import { state, save, day } from "./store.js";
-import { addTodo, setDone, renameTodo, removeTodo, moveTodo, todosOn, anyTask, saveTasks } from "./tasks.js";
+import { state, save, day, ymd, CATEGORIES } from "./store.js";
+import { splitOff, effortOf } from "./calendar.js";
+import { addTodo, setDone, renameTodo, removeTodo, moveTodo, todosOn, anyTask, saveTasks, setRepeat } from "./tasks.js";
 import { resetLockedIn } from "./lockedin.js";
 
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
@@ -7,6 +8,13 @@ const clean = s => String(s || "").trim().slice(0, 200);
 const eventsOn = date => (state.data.days[date] || {}).events || [];
 const findEvent = op => eventsOn(op.date).find(e => op.ev ? e.id === op.ev : !e.id && e.text === op.was);
 const findTodo = op => { if (isDate(op.date)) todosOn(op.date); return anyTask(op.todo); }; // (todosOn makes that day's copy of a repeating one)
+
+const EVERY = ["day", "weekdays", "week", "month"], isTime = s => /^([01]\d|2[0-4]):[0-5]\d$/.test(s || "");
+function actFields(f) {
+  if (!f || !clean(f.title) || !isTime(f.start) || !isTime(f.end) || f.end <= f.start || !CATEGORIES[f.category]) return null;
+  const r = f.repeat, until = r && isDate(r.until) ? r.until : null, days = r && Array.isArray(r.days) ? r.days.filter(d => d >= 0 && d <= 6) : [];
+  return { title: clean(f.title), category: f.category, start: f.start, end: f.end, repeat: !r ? null : r.every === "month" ? { every: "month", until } : days.length ? { days, until } : null };
+}
 
 export function applyOp(op) {
   switch (op.type) {
@@ -25,7 +33,24 @@ export function applyOp(op) {
       return true;
     }
     case "event.del": { const ev = findEvent(op); if (ev) day(op.date).events = eventsOn(op.date).filter(e => e !== ev); return true; }
-    case "todo.add": if (isDate(op.date) && clean(op.text) && !anyTask(op.todo)) addTodo(op.date, op.text, null, op.todo); return true;
+    case "act.add": {
+      const f = actFields(op.act), l = state.data.activities; if (!f || !isDate(op.date) || l.some(a => a.id === op.actId)) return true;
+      const c = CATEGORIES[f.category]; l.push({ id: op.actId, skip: [], required: c.required, notes: "", date: op.date, ...f, effort: c.counts ? effortOf(f.title) : undefined }); return true;
+    }
+    case "act.edit": { // (copyId: just that day, which becomes an activity of its own)
+      const l = state.data.activities, a = l.find(x => x.id === op.actId), f = actFields(op.act); if (!a) return false; if (!f) return true;
+      if (f.category !== a.category) { const c = CATEGORIES[f.category]; f.required = c.required; if (c.counts && !a.effort) f.effort = effortOf(f.title); }
+      if (op.copyId) { if (!l.some(x => x.id === op.copyId)) splitOff(a, op.date, { ...f, repeat: null, id: op.copyId }); }
+      else Object.assign(a, f, isDate(op.to) && !(a.repeat && f.repeat) ? { date: op.to } : {});
+      return true;
+    }
+    case "act.del": {
+      const a = state.data.activities.find(x => x.id === op.actId); if (!a) return true;
+      if (op.one) { if (!(a.skip ||= []).includes(op.date)) a.skip.push(op.date); } else state.data.activities = state.data.activities.filter(x => x !== a);
+      return true;
+    }
+    case "todo.add": if (isDate(op.date) && clean(op.text) && !anyTask(op.todo)) { const t = addTodo(op.date, op.text, null, op.todo); if (t && EVERY.includes(op.rep)) t.rep = { every: op.rep }; } return true;
+    case "todo.rep": { const t = findTodo(op); if (!t) return false; if (!t.gone) setRepeat(t, EVERY.includes(op.every) ? op.every : "", op.date, ymd(new Date(op.at))); return true; }
     case "todo.done": { const t = findTodo(op); if (!t) return false; if (!t.gone && !!t.done !== !!op.on) setDone(t, !!op.on); return true; }
     case "todo.edit": { const t = findTodo(op); if (!t) return false; if (t.gone) return true; if (clean(op.text)) renameTodo(t, op.text); if (isDate(op.to)) moveTodo(t, op.to); return true; }
     case "todo.del": { const t = findTodo(op); if (!t) return false; if (!t.gone) removeTodo(t); return true; }

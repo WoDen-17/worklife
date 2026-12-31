@@ -38,7 +38,7 @@ export function gotoDate(date) { cal.anchor = date; cal.view = "week"; }
 
 /* ---------- activities (repeating every week on some days, or every month on the same date) ---------- */
 function occursOn(a, date) {
-  if (a.date === date) return true;
+  if (a.date === date) return !(a.skip || []).includes(date);
   if (!a.repeat || date < a.date) return false;
   if (a.repeat.until && date > a.repeat.until) return false;
   if ((a.skip || []).includes(date)) return false;
@@ -57,7 +57,7 @@ export function syncActs() {
   }
   return setActs(acts);
 }
-const effortOf = title => { const k = String(title || "").trim().toLowerCase(), m = k && state.data.activities.filter(x => x && x.effort && String(x.title || "").trim().toLowerCase() === k).pop(); return m ? m.effort : "medium"; };
+export const effortOf = title => { const k = String(title || "").trim().toLowerCase(), m = k && state.data.activities.filter(x => x && x.effort && String(x.title || "").trim().toLowerCase() === k).pop(); return m ? m.effort : "medium"; };
 const EFFORTS = [["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]];
 
 function layout(list) {
@@ -703,7 +703,7 @@ function repeatChoice(dayChanged) {
     modal({ title: "This activity repeats", body: h("p", {}, dayChanged ? "Moving it to another day changes just this one time." : "Change just this day, or every time it repeats?"), buttons, onClose: () => res(null) });
   });
 }
-function splitOff(a, date, changes) {
+export function splitOff(a, date, changes) {
   (a.skip ||= []).push(date);
   const copy = { ...a, id: uid(), repeat: null, skip: [], date, ...changes };
   state.data.activities.push(copy);
@@ -711,7 +711,7 @@ function splitOff(a, date, changes) {
 }
 
 /* ---------- activity dialog ---------- */
-function timeOptions(fromM, toM) { const out = []; for (let m = fromM; m <= toM; m += SLOT) out.push([fromMin(m), m === DAY_END_MIN ? "12am (midnight)" : fmtTime(m)]); return out; }
+export function timeOptions(fromM, toM) { const out = []; for (let m = fromM; m <= toM; m += SLOT) out.push([fromMin(m), m === DAY_END_MIN ? "12am (midnight)" : fmtTime(m)]); return out; }
 
 export function editActivity(a, preset, onCancel, occDate) {
   const isNew = !a;

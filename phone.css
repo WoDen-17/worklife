@@ -45,6 +45,9 @@ body.phone { font-size: 16px; -webkit-tap-highlight-color: transparent; }
 .p-seg button { border: none; border-radius: 0; min-height: 44px; justify-content: center; background: transparent; } .p-seg button.on { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .p-hint { color: var(--ink-2); font-size: 14px; min-height: 20px; margin: 0; } .p-quick { display: flex; gap: 8px; } .p-quick button { min-height: 40px; }
 .p-start { margin: auto; padding: 24px; text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; max-width: 340px; } .p-start img { width: 84px; border-radius: 19px; } .p-start h1, .p-start p { margin: 0; } .p-start input { width: 300px; } .p-start .primary { min-height: 48px; padding: 0 20px; font-size: 16px; } .p-err { color: var(--num); }
+.p-rep { margin-left: 6px; font-size: .85em; opacity: .75; } .p-act { display: flex; flex-direction: column; gap: 10px; } .p-act .row2 > * { min-width: 0; }
+.p-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .phone .p-days button { min-height: 44px; padding: 0; justify-content: center; } .phone .p-days button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.phone .modal select { width: 100%; box-sizing: border-box; min-height: 44px; font-size: 16px; }
 
 .phone .modal-back { align-items: flex-start; padding-top: calc(env(safe-area-inset-top) + 12px); box-sizing: border-box; } .phone .modal, .phone .modal.wide { width: calc(100vw - 20px); max-height: 82dvh; }
 .phone .modal-foot button { min-height: 44px; padding: 0 16px; } .phone .modal input, .phone .modal textarea { width: 100%; box-sizing: border-box; min-height: 44px; } .phone .modal input[type=checkbox] { width: auto; min-height: 0; }

@@ -191,6 +191,20 @@ function repeatsOn(date) {
   if (made) saveSoon();
 }
 
+export const repeatRoot = t => { const b = t.of && data.tasks[t.of]; return b && !b.gone ? b : t; };
+export function setRepeat(t, every, date, today) {
+  const b = repeatRoot(t); if (((b.rep || {}).every || "") === (every || "")) return;
+  if (b.rep) for (let d = today > b.date ? today : b.date, i = 0; d <= date && i < 400; d = TC.addDays(d, 1), i++) repeatsOn(d);
+  if (b === t && t.of) delete t.of;
+  b.rep = every ? { every } : null; stamp(b);
+  for (const x of Object.values(data.tasks)) {
+    if (!x || x.of !== b.id || x.done || x.date <= date || x.date < today) continue;
+    const on = falls(b, x.date);
+    if (!on && !x.gone) { x.gone = true; x.repOff = true; stamp(x); } else if (on && x.gone && x.repOff) { x.gone = false; delete x.repOff; stamp(x); }
+  }
+  saveSoon(); emit();
+}
+
 function migrate() {
   let n = 0;
   for (const [date, d] of Object.entries(state.data.days || {})) {
