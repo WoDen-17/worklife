@@ -985,3 +985,10 @@ button.linkish { background: none; border: none; padding: 0; color: var(--accent
 .pause-new { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .pause-row { display: flex; align-items: center; gap: 8px; } .pause-row span { flex: 1; } .pause-panel { max-width: 460px; }
 .pause-open { display: flex; align-items: center; gap: 6px; } .pause-open input { width: auto; }
+
+
+.edge-turn { position: fixed; z-index: 900; width: 26px; pointer-events: none; display: grid; place-items: center; border-radius: 8px; overflow: hidden; color: var(--accent); font-size: 20px; opacity: .55; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.edge-turn .ti { position: relative; z-index: 1; }
+.edge-turn.on { opacity: 1; color: var(--on-accent); } .edge-turn.on::before { content: ""; position: absolute; inset: 0; background: var(--accent); animation: edge-fill .65s linear both; }
+.edge-turn.left.on::before { transform-origin: right; } .edge-turn.right.on::before { transform-origin: left; }
+@keyframes edge-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }

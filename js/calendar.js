@@ -245,6 +245,27 @@ document.addEventListener("click", e => {
   askLabel(from, to, fromEv);
 }, true);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && cal.connect) { cal.connect = null; root && renderCalendar(root); } });
+const EDGE_WAIT = 650, EDGE_AGAIN = 1000;
+function edgeTurn(e0, turned) {
+  if (cal.view !== "week" || !root.querySelector(".week")) return { move() {}, stop() {} };
+  const strip = (dir, name) => h("div.edge-turn." + name, { "aria-hidden": "true" }, icon(dir < 0 ? "chevron-left" : "chevron-right"));
+  const L = strip(-1, "left"), R = strip(1, "right"); let side = 0, t = 0, last = e0, free = false;
+  const place = () => { const w = root.querySelector(".week"), c = [...root.querySelectorAll(".day-col")]; if (!w || !c.length) return null;
+    const r = w.getBoundingClientRect(), a = c[0].getBoundingClientRect().left, b = c[c.length - 1].getBoundingClientRect().right;
+    for (const s of [L, R]) Object.assign(s.style, { top: r.top + "px", height: r.height + "px" }); L.style.left = a - 40 + "px"; R.style.left = b - 26 + "px"; return { a: a - 14, b: b - 26 }; };
+  const at = e => { const z = place(); return !z ? 0 : e.clientX < z.a ? -1 : e.clientX > z.b ? 1 : 0; };
+  const show = () => { L.classList.toggle("on", side < 0); R.classList.toggle("on", side > 0); };
+  const go = () => { cal.anchor = addDays(cal.anchor, side * weekDays()); renderCalendar(root); place(); turned(last); t = setTimeout(go, EDGE_AGAIN); };
+  document.body.append(L, R); place();
+  return {
+    move(e) {
+      last = e; let s = at(e);
+      if (!s || Math.abs(e.clientX - e0.clientX) > 12) free = true; if (!free) s = 0;
+      if (s === side) return; side = s; clearTimeout(t); show(); if (side) t = setTimeout(go, EDGE_WAIT);
+    },
+    stop() { clearTimeout(t); L.remove(); R.remove(); },
+  };
+}
 function startStretch(e, date, ev) {
   e.preventDefault(); e.stopPropagation();
   ensureId(ev);
@@ -252,8 +273,9 @@ function startStretch(e, date, ev) {
   const mark = () => { for (const c of root.querySelectorAll("[data-date].stretch-on")) c.classList.remove("stretch-on");
     if (target) for (const c of root.querySelectorAll(".day-head[data-date], .mcell[data-date], .q-cell[data-date]")) if (c.dataset.date >= date && c.dataset.date <= target) c.classList.add("stretch-on"); };
   const move = m => { const el = document.elementFromPoint(m.clientX, m.clientY)?.closest(".day-head[data-date], .day-col[data-date], .mcell[data-date], .q-cell[data-date]");
-    const t = el && el.dataset.date > date ? el.dataset.date : null; if (t !== target) { target = t; mark(); } };
-  const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); const t = target; target = null; mark();
+    const t = el && el.dataset.date > date ? el.dataset.date : null; if (t !== target) { target = t; mark(); } edge.move(m); };
+  const edge = edgeTurn(e, m => { target = null; move(m); });
+  const up = () => { edge.stop(); document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); const t = target; target = null; mark();
     if (t) { const own = spanFrom(date, ev.id); if (own && !own.to.id) { own.to.date = t; save(); renderCalendar(root); } else askLabel({ date, id: ev.id }, { date: t, id: null }, ev); } };
   document.addEventListener("pointermove", move); document.addEventListener("pointerup", up);
 }
@@ -420,7 +442,7 @@ function dragTodo(e, row, date, td) {
   if (e.button !== 0 || e.target.closest("input, button, textarea")) return;
   e.preventDefault(); // no text selection while dragging (a click still edits the text)
   const x0 = e.clientX, y0 = e.clientY;
-  let ghost = null, target = null, zone = null, copy = e.altKey, ph = null;
+  let ghost = null, target = null, zone = null, copy = e.altKey, ph = null, edge = null;
   const dayAt = (x, y) => { const el = document.elementFromPoint(x, y)?.closest(".day-head[data-date], .day-col[data-date]"); return el ? el.dataset.date : null; };
   const zoneAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest(".todo-work, .todo-work-ph") ? "work" : el && el.closest(".todos") ? "other" : null; };
   const mine = isWork(td) ? "work" : "other";
@@ -436,15 +458,18 @@ function dragTodo(e, row, date, td) {
       ghost = row.cloneNode(true); ghost.className = "todo todo-ghost"; ghost.style.width = row.offsetWidth + "px";
       document.body.append(ghost); row.classList.add("todo-dragging"); row._dragged = true;
       document.body.classList.add("dragging-todo"); window.getSelection()?.removeAllRanges();
+      edge = edgeTurn(e, m => { target = zone = null; root.querySelector(`.todo[data-id="${CSS.escape(td.id)}"]`)?.classList.add("todo-dragging"); move(m); });
       const list = row.closest(".todos"); if (list && !list.querySelector(".todo-work") && mine !== "work") { ph = h("div.todo-work-ph", {}, h("div.todo-grp", {}, h("span", {}, "Work")), h("div.todo-ph-hint", {}, "Drop here to make it Work")); list.prepend(ph); }
     }
     ghost.style.left = m.clientX + 8 + "px"; ghost.style.top = m.clientY + 6 + "px";
     const t = dayAt(m.clientX, m.clientY), z = zoneAt(m.clientX, m.clientY); if (t !== target || z !== zone) { target = t; zone = z; mark(); }
+    edge.move(m);
   };
   const up = () => {
+    if (edge) edge.stop();
     document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up);
     if (!ghost) return;
-    ghost.remove(); row.classList.remove("todo-dragging"); document.body.classList.remove("dragging-todo"); if (ph) ph.remove();
+    ghost.remove(); for (const r of [row, ...root.querySelectorAll(".todo-dragging")]) r.classList.remove("todo-dragging"); document.body.classList.remove("dragging-todo"); if (ph) ph.remove();
     const t = target, z = zone; target = null; zone = null; mark();
     setTimeout(() => { row._dragged = false; }, 0); // the click that ends a drag doesn't open the editor
     const cat = z === "work" ? "work" : z === "other" ? "" : null, catChanged = cat !== null && (cat === "work") !== isWork(td);
@@ -628,7 +653,7 @@ function block(o, date) {
   const top = (Math.max(o.s, DAY_START_MIN) - DAY_START_MIN) * PX_PER_MIN;
   const height = Math.max(ROW, (Math.min(o.e, DAY_END_MIN) - Math.max(o.s, DAY_START_MIN)) * PX_PER_MIN);
   const L = (o.lane / o.lanes) * 100, W = 100 / o.lanes, pad = required ? 2 : 12;
-  const el = h("div.act" + (required ? ".full" : ".flex"), {
+  const el = h("div.act" + (required ? ".full" : ".flex"), { "data-act": a.id,
     style: { ...catVars(CATEGORIES[a.category] ? a.category : "other"), top: top + (required ? 0 : 2) + "px", height: height - (required ? 1 : 4) + "px", left: `calc(${L}% + ${pad}px)`, width: `calc(${W}% - ${pad * 2}px)` },
     title: `${a.title}\n${fmtTime(o.s)} – ${fmtTime(o.e)}${a.notes ? "\n" + a.notes : ""}`,
   },
@@ -666,23 +691,30 @@ function dragCreate(e, col, date) {
 function dragActivity(e, el, a, date, o) {
   e.preventDefault(); e.stopPropagation();
   const resize = e.target.classList.contains("resize");
-  const y0 = e.clientY, len = o.e - o.s;
-  let moved = false, ns = o.s, ne = o.e, nd = date;
+  const gridTop = () => el.parentElement.getBoundingClientRect().top, y0 = e.clientY - gridTop(), len = o.e - o.s;
+  let moved = false, ns = o.s, ne = o.e, nd = date, edge = null;
+  const colAt = x => { const c = [...root.querySelectorAll(".day-col")]; return c.find(k => x < k.getBoundingClientRect().right) || c[c.length - 1]; };
+  const turned = ev => {
+    for (const x of root.querySelectorAll(`.day-col[data-date="${date}"] .act`)) if (x !== el && x.dataset.act === a.id) x.remove(); // (back in its own week: it's in your hand)
+    const c = colAt(ev.clientX); nd = c.dataset.date; c.append(el); mv(ev);
+  };
   const mv = ev => {
-    const dm = Math.round((ev.clientY - y0) / ROW) * SLOT;
-    if (!moved && Math.abs(ev.clientY - y0) < 4 && Math.abs(ev.clientX - e.clientX) < 4) return;
+    const dm = Math.round((ev.clientY - gridTop() - y0) / ROW) * SLOT;
+    if (!moved && Math.abs(ev.clientY - e.clientY) < 4 && Math.abs(ev.clientX - e.clientX) < 4) return;
+    if (!moved && !resize) edge = edgeTurn(e, turned);
     moved = true; el.classList.add("dragging");
     if (resize) { ne = Math.min(DAY_END_MIN, Math.max(o.s + SLOT, o.e + dm)); el.style.height = (ne - ns) * PX_PER_MIN + "px"; }
     else {
       ns = Math.min(DAY_END_MIN - len, Math.max(DAY_START_MIN, o.s + dm)); ne = ns + len;
       el.style.top = (ns - DAY_START_MIN) * PX_PER_MIN + "px";
-      const under = document.elementsFromPoint(ev.clientX, ev.clientY).find(x => x.classList && x.classList.contains("day-col"));
+      const under = colAt(ev.clientX);
       if (under && under.dataset.date !== nd) { nd = under.dataset.date; under.append(el); }
+      edge.move(ev);
     }
     el.querySelector(".act-time") && (el.querySelector(".act-time").textContent = `${fmtTime(ns)} – ${fmtTime(ne)}`);
   };
   const up = async () => {
-    window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up);
+    window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); if (edge) edge.stop();
     if (!moved) return editActivity(a, null, null, date);
     if (ns === o.s && ne === o.e && nd === date) return renderCalendar(root);
     if (a.repeat) {
